@@ -7,10 +7,19 @@ dependencies - so nothing about the measured footprint changes.
   POST /ask   {"question": "..."} -> {"question", "answer", "mode"}
 
 OpenAI-only by design: the SDK itself only talks to OpenAI's own API, so unlike the LangGraph
-template there is no LLM_PROVIDER switch here. With no OPENAI_API_KEY set the agent still
-starts, still runs its one tool for real, and answers with that real result plus an explicit
-nudge to add a key - see NO_KEY_MESSAGE below, a deliberately better first impression than
-refusing to boot.
+template there is no LLM_PROVIDER switch here. With no OPENAI_API_KEY set and no Model Router
+connected (see AGENTGATEWAY_BASE_URL below), the agent still starts, still runs its one tool
+for real, and answers with that real result plus an explicit nudge - see NO_KEY_MESSAGE below,
+a deliberately better first impression than refusing to boot.
+
+Three modes, in priority order (AGENTGATEWAY_BASE_URL checked FIRST - a platform-injected env
+var your own OPENAI_API_KEY can never accidentally override):
+  "gateway" - the platform connected an LLM provider for this workspace (the Mind/Model Router
+              feature). AGENTGATEWAY_BASE_URL is then set automatically; this template never
+              reads OPENAI_API_KEY in this mode, and needs none - the platform's own gateway
+              holds and injects the real provider key, not this agent.
+  "model"   - a plain OPENAI_API_KEY was set on this agent directly, no Model Router involved.
+  "stub"    - neither is set; see StubModel below.
 
 Make it yours: change the agent's instructions and tools. Delete StubModel when you no longer
 want the offline mode.
@@ -22,7 +31,17 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 import uvicorn
-from agents import Agent, Model, ModelResponse, Runner, Usage, function_tool, set_tracing_disabled
+from agents import (
+    Agent,
+    AsyncOpenAI,
+    Model,
+    ModelResponse,
+    OpenAIChatCompletionsModel,
+    Runner,
+    Usage,
+    function_tool,
+    set_tracing_disabled,
+)
 from fastapi import FastAPI
 from openai.types.responses import ResponseFunctionToolCall, ResponseOutputMessage, ResponseOutputText
 from pydantic import BaseModel, Field
@@ -69,12 +88,34 @@ class StubModel(Model):
         raise NotImplementedError("StubModel does not stream")
 
 
-USE_MODEL = bool(os.environ.get("OPENAI_API_KEY"))
+# AGENTGATEWAY_BASE_URL - set by the platform, never by you, whenever this workspace has
+# connected an LLM provider through Mind/Model Router (Settings -> Mind -> "Route to an AI
+# model"). "/providers/openai" is the fixed path that provider's own HTTPRoute listens on -
+# same convention for every workspace, not something you configure here. No API key of any
+# kind is sent from this agent: the platform's own gateway holds the real one and injects it
+# server-side, so `api_key` below is a required-but-unused placeholder for the SDK's own
+# constructor, never a credential.
+AGENTGATEWAY_BASE_URL = os.environ.get("AGENTGATEWAY_BASE_URL")
+MODEL_NAME = os.environ.get("MODEL_NAME", "gpt-4o-mini")
+
+if AGENTGATEWAY_BASE_URL:
+    MODE = "gateway"
+    gateway_client = AsyncOpenAI(
+        base_url=f"{AGENTGATEWAY_BASE_URL}/providers/openai", api_key="unused-gateway-injects-the-real-key"
+    )
+    model = OpenAIChatCompletionsModel(model=MODEL_NAME, openai_client=gateway_client)
+elif os.environ.get("OPENAI_API_KEY"):
+    MODE = "model"
+    model = MODEL_NAME
+else:
+    MODE = "stub"
+    model = StubModel()
+
 agent = Agent(
     name="assistant",
     instructions="Answer briefly. Use the word_count tool when asked about the length of a text.",
     tools=[word_count],
-    model=os.environ.get("MODEL_NAME", "gpt-4o-mini") if USE_MODEL else StubModel(),
+    model=model,
 )
 
 app = FastAPI(title=AGENT_NAME)
@@ -93,7 +134,7 @@ def index() -> dict[str, str]:
 @app.post("/ask")
 async def ask(body: Ask) -> dict[str, str]:
     result = await Runner.run(agent, body.question)
-    return {"question": body.question, "answer": str(result.final_output), "mode": "model" if USE_MODEL else "stub"}
+    return {"question": body.question, "answer": str(result.final_output), "mode": MODE}
 
 
 if __name__ == "__main__":
