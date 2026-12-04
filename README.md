@@ -82,12 +82,24 @@ machine.
 
 ## Use a real model
 
+Two ways to get a real model, in the order this template checks them:
+
+**Through Mind (recommended - no key to manage here at all).** In your uAgents8 workspace,
+go to **Mind -> Route to an AI model**, pick OpenAI and a model, and paste your OpenAI key
+there once. The platform sets `AGENTGATEWAY_BASE_URL` on every agent in that workspace
+automatically; this template detects it and routes through the platform's own gateway, which
+holds and injects your key - this agent never sees or sends it. `ask()` answers with
+`mode: "gateway"`.
+
+**Directly on this agent.**
 1. Set `OPENAI_API_KEY` under **Environment Variables**, **Sensitive** on.
 2. Redeploy. A changed variable is only picked up on the next deploy.
 3. Optionally override the model with `MODEL_NAME` (default `gpt-4o-mini`).
 
-`ask()` then calls the real model through the Agents SDK and answers with `mode: "model"`. The
-model is never exercised by the smoke tests (they cover the offline, no-key path only).
+`ask()` then calls the real model through the Agents SDK and answers with `mode: "model"` - only
+if `AGENTGATEWAY_BASE_URL` isn't set, which always takes priority (see `main.py`). Neither real
+mode is exercised by the smoke tests (they cover the offline, no-key, no-gateway path only) -
+`tests/test_gateway_mode.py` covers the gateway wiring itself without a real network call.
 
 ## About this repository
 
