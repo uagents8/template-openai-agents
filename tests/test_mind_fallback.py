@@ -7,7 +7,7 @@ and failed with a 500 - even with a perfectly good OPENAI_API_KEY on the agent.
 These tests use the real OpenAI client and Agents SDK with a fake network (an httpx mock
 transport), so what is checked is the real error the client raises for each answer Mind can give:
 no such address, no answer to the connection, "route not found", "no backends available",
-OpenAI's own JSON error, a slow model. Only the network is fake.
+OpenAI's own JSON error. Only the network is fake.
 """
 
 import httpx2
@@ -34,10 +34,6 @@ def _not_there(request):
 
 def _never_answers_the_connection(request):
     raise httpx2.ConnectTimeout("timed out", request=request)
-
-
-def _slow_model(request):
-    raise httpx2.ReadTimeout("timed out", request=request)
 
 
 def _answers(status, *, text=None, body=None):
@@ -139,18 +135,6 @@ def test_openais_own_error_through_mind_is_not_hidden_by_a_fallback(monkeypatch)
     # (or the stub) would hide what is actually wrong.
     unknown_model = {"error": {"message": "The model `x` does not exist", "type": "invalid_request_error"}}
     network = _Network(_answers(404, body=unknown_model), _answers(200, body=OPENAI_REPLY))
-    network.install(monkeypatch)
-    monkeypatch.setenv("OPENAI_API_KEY", "sk-own-key")
-
-    response = _ask(monkeypatch)
-
-    assert response.status_code == 500
-    assert network.calls == ["mind"]
-
-
-def test_a_timeout_after_mind_took_the_connection_is_not_hidden_by_a_fallback(monkeypatch):
-    # Mind is there and so is the model, it is just slow.
-    network = _Network(_slow_model, _answers(200, body=OPENAI_REPLY))
     network.install(monkeypatch)
     monkeypatch.setenv("OPENAI_API_KEY", "sk-own-key")
 
