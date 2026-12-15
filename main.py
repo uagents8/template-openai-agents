@@ -94,7 +94,7 @@ class StubModel(Model):
         raise NotImplementedError("StubModel does not stream")
 
 
-MODEL_NAME = os.environ.get("MODEL_NAME", "gpt-4o-mini")
+MODEL_NAME = os.environ.get("MODEL_NAME", "gpt-6-luna")
 
 # Mind's address for model calls - set by the platform, never by you, on every agent of a
 # workspace. Set does NOT mean a model is connected there: a workspace that never connected one
