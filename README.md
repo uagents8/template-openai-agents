@@ -20,7 +20,7 @@ One agent, one tool:
 | Route | What it does |
 |---|---|
 | `GET /` | A friendly status answer: `{"status": "ok", "agent": "template-openai-agents"}`. |
-| `POST /ask` | Body `{"question": "..."}`. Answers `{"question", "answer", "mode"}`: the agent can call `word_count` (counts the words and characters in a piece of text), then answers - `mode: "model"` once a key is set, `mode: "stub"` otherwise. |
+| `POST /ask` | Body `{"question": "..."}`. Answers `{"question", "answer", "mode"}`: the agent can call `word_count` (counts the words and characters in a piece of text), then answers - `mode: "gateway"` with an OpenAI model in Mind, `mode: "model"` with a key on the agent, `mode: "stub"` otherwise. |
 
 ```bash
 curl -X POST https://<your-agent>.uagents8.app/ask \
@@ -83,24 +83,26 @@ machine.
 
 ## Use a real model
 
-Two ways to get a real model, in the order this template checks them:
+On every question `ask()` tries, in this order:
 
-**Through Mind (recommended - no key to manage here at all).** In your uAgents8 workspace,
-go to **Mind -> Route to an AI model**, pick OpenAI and a model, and paste your OpenAI key
-there once. The platform sets `AGENTGATEWAY_BASE_URL` on every agent in that workspace
-automatically; this template detects it and routes through the platform's own gateway, which
-holds and injects your key - this agent never sees or sends it. `ask()` answers with
-`mode: "gateway"`.
+1. **An OpenAI model in Mind (recommended - no key to manage here at all).** In your uAgents8
+   workspace, go to **Mind -> AI Models -> Route to an AI model**, pick OpenAI and a model, and
+   paste your OpenAI key there once. The platform gives every agent Mind's address; this
+   template sends the question there, and Mind adds your key - this agent never sees or sends
+   it. `ask()` answers with `mode: "gateway"`. Connecting the model later works without a
+   redeploy: the next question uses it.
+2. **The key on this agent.** If Mind has no OpenAI model (or your plan has no Mind):
+   1. Set `OPENAI_API_KEY` under **Environment Variables**, **Sensitive** on.
+   2. Redeploy. A changed variable is only picked up on the next deploy.
+   3. Optionally override the model with `MODEL_NAME` (default `gpt-4o-mini`).
 
-**Directly on this agent.**
-1. Set `OPENAI_API_KEY` under **Environment Variables**, **Sensitive** on.
-2. Redeploy. A changed variable is only picked up on the next deploy.
-3. Optionally override the model with `MODEL_NAME` (default `gpt-4o-mini`).
+   `ask()` then calls the real model through the Agents SDK and answers with `mode: "model"`.
+3. **Neither:** the stub answers, with `mode: "stub"`.
 
-`ask()` then calls the real model through the Agents SDK and answers with `mode: "model"` - only
-if `AGENTGATEWAY_BASE_URL` isn't set, which always takes priority (see `main.py`). Neither real
-mode is exercised by the smoke tests (they cover the offline, no-key, no-gateway path only) -
-`tests/test_gateway_mode.py` covers the gateway wiring itself without a real network call.
+A model in Mind wins when both are there. Mind having no OpenAI model is not an error: that is
+step 2. Neither real mode is exercised by the smoke tests (they cover the offline, no-key,
+no-Mind path only) - `tests/test_mind_fallback.py` checks the order above with the real OpenAI
+client and a fake network, and `tests/test_gateway_mode.py` the Mind wiring itself.
 
 ## About this repository
 
