@@ -7,8 +7,8 @@ An [OpenAI Agents SDK](https://openai.github.io/openai-agents-python/) agent beh
 [uAgents8](https://uagents8.com) and to replace with your own agent and tools. One of three
 one-click framework templates: LangGraph, CrewAI and this one.
 
-> **Today, the badge opens the dashboard**, where **+ Deploy Agent -> Source -> Templates ->
-> OpenAI Agents SDK starter** deploys it in the steps below. **Use this as a GitHub template.**
+> **Today, the badge opens the dashboard**, where **+ Deploy Agent -> Source -> Start with a
+> template -> OpenAI Agents SDK starter** deploys it in the steps below. **Use this as a GitHub template.**
 > Click **Use this template** above to create your own copy in *your* GitHub account - never a
 > write back to this repository. Download the code instead if you'd rather redeploy through
 > Code Archive.
@@ -71,8 +71,9 @@ Checks: `pip install -r requirements-dev.txt && ruff check . && pytest`.
 
 1. Press **+ Deploy Agent**.
 2. **Details**: give it a name.
-3. **Source**: either **GitHub** (this repository, branch `main`) or **Code Archive**: from this
-   folder run `zip template-openai-agents.zip main.py requirements.txt` and upload the file.
+3. **Source**: under **Start with a template**, pick **OpenAI Agents SDK starter** (fastest), or
+   **GitHub** (this repository, branch `main`), or **Code Archive**: from this folder run
+   `zip template-openai-agents.zip main.py requirements.txt` and upload the file.
 4. **Configure**: **Execution mode** **Continuous Service**, resource size **T** (256 MB - see
    `uagents8.json`'s `recommended_size`), and your OpenAI key if you have one.
 5. **Confirm**, then **Deploy agent**.
