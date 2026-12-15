@@ -7,25 +7,27 @@ dependencies - so nothing about the measured footprint changes.
   POST /ask   {"question": "..."} -> {"question", "answer", "mode"}
 
 OpenAI-only by design: the SDK itself only talks to OpenAI's own API, so unlike the LangGraph
-template there is no LLM_PROVIDER switch here. With no OPENAI_API_KEY set and no Model Router
-connected (see AGENTGATEWAY_BASE_URL below), the agent still starts, still runs its one tool
-for real, and answers with that real result plus an explicit nudge - see NO_KEY_MESSAGE below,
-a deliberately better first impression than refusing to boot.
+template there is no LLM_PROVIDER switch here. With no OpenAI model in Mind and no
+OPENAI_API_KEY set, the agent still starts, still runs its one tool for real, and answers with
+that real result plus an explicit nudge - see NO_KEY_MESSAGE below, a deliberately better first
+impression than refusing to boot.
 
-Three modes, in priority order (AGENTGATEWAY_BASE_URL checked FIRST - a platform-injected env
-var your own OPENAI_API_KEY can never accidentally override):
-  "gateway" - the platform connected an LLM provider for this workspace (the Mind/Model Router
-              feature). AGENTGATEWAY_BASE_URL is then set automatically; this template never
-              reads OPENAI_API_KEY in this mode, and needs none - the platform's own gateway
-              holds and injects the real provider key, not this agent.
-  "model"   - a plain OPENAI_API_KEY was set on this agent directly, no Model Router involved.
-  "stub"    - neither is set; see StubModel below.
+Three modes, tried in this order on every question (see ask()):
+  "gateway" - the workspace connected OpenAI in Mind (Mind -> AI Models). The platform sets
+              Mind's address on every agent (see _mind_url()); this template never reads
+              OPENAI_API_KEY in this mode, and needs none - Mind holds the real key and adds it
+              to the request, not this agent.
+  "model"   - Mind has no OpenAI model (or this workspace has no Mind), and OPENAI_API_KEY is set
+              on this agent directly.
+  "stub"    - neither; see StubModel below.
+A model connected in Mind later is used from the next question on, without a redeploy.
 
 Make it yours: change the agent's instructions and tools. Delete StubModel when you no longer
 want the offline mode.
 """
 
 import json
+import logging
 import os
 from collections.abc import AsyncIterator
 from typing import Any
@@ -37,6 +39,7 @@ from agents import (
     Model,
     ModelResponse,
     OpenAIChatCompletionsModel,
+    RunConfig,
     Runner,
     Usage,
     function_tool,
@@ -49,9 +52,12 @@ from pydantic import BaseModel, Field
 AGENT_NAME = "template-openai-agents"
 
 NO_KEY_MESSAGE = (
-    "[stub: no OPENAI_API_KEY set] Your question has {tool_output}. Add OPENAI_API_KEY under "
-    "Environment Variables (Sensitive on), then redeploy, for a real model instead of this stub."
+    "[stub: no model connected] Your question has {tool_output}. For a real model instead of this "
+    "stub, connect OpenAI in Mind (AI Models, no redeploy needed) or add OPENAI_API_KEY under "
+    "Environment Variables (Sensitive on), then redeploy."
 )
+
+logger = logging.getLogger(AGENT_NAME)
 
 # Traces are uploaded to a hosted dashboard by default; this template keeps everything inside your agent.
 set_tracing_disabled(True)
@@ -65,8 +71,8 @@ def word_count(text: str) -> str:
 
 class StubModel(Model):
     """Offline stand-in for a model: calls `word_count` for real, then answers with NO_KEY_MESSAGE
-    filled in from that real result. Deterministic, no network - this is what runs with no
-    OPENAI_API_KEY set."""
+    filled in from that real result. Deterministic, no network - this is what runs with no OpenAI
+    model in Mind and no OPENAI_API_KEY set."""
 
     async def get_response(self, system_instructions: Any, input: Any, *args: Any, **kwargs: Any) -> ModelResponse:
         items = input if isinstance(input, list) else [{"role": "user", "content": input}]
@@ -88,34 +94,71 @@ class StubModel(Model):
         raise NotImplementedError("StubModel does not stream")
 
 
-# AGENTGATEWAY_BASE_URL - set by the platform, never by you, whenever this workspace has
-# connected an LLM provider through Mind/Model Router (Settings -> Mind -> "Route to an AI
-# model"). "/providers/openai" is the fixed path that provider's own HTTPRoute listens on -
-# same convention for every workspace, not something you configure here. No API key of any
-# kind is sent from this agent: the platform's own gateway holds the real one and injects it
-# server-side, so `api_key` below is a required-but-unused placeholder for the SDK's own
-# constructor, never a credential.
-AGENTGATEWAY_BASE_URL = os.environ.get("AGENTGATEWAY_BASE_URL")
 MODEL_NAME = os.environ.get("MODEL_NAME", "gpt-4o-mini")
 
-if AGENTGATEWAY_BASE_URL:
-    MODE = "gateway"
-    gateway_client = AsyncOpenAI(
-        base_url=f"{AGENTGATEWAY_BASE_URL}/providers/openai", api_key="unused-gateway-injects-the-real-key"
+# Mind's address for model calls - set by the platform, never by you, on every agent of a
+# workspace. Set does NOT mean a model is connected there: a workspace that never connected one
+# (or has no Mind at all) has the address too, which is why ask() treats "Mind has no model" as
+# "try OPENAI_API_KEY" rather than as an error. The first name is the current one; the other two
+# are older names the platform still sets, read so an agent keeps working whichever one its
+# deploy got.
+_MIND_URL_VARS = ("MIND_MODEL_BASE_URL", "AGENTGATEWAY_LLM_BASE_URL", "AGENTGATEWAY_BASE_URL")
+
+
+def _mind_url() -> str | None:
+    for name in _MIND_URL_VARS:
+        value = os.environ.get(name, "").strip()
+        if value:
+            return value.rstrip("/")
+    return None
+
+
+def _mind_client(mind_url: str) -> AsyncOpenAI:
+    """The OpenAI client for Mind. "/providers/openai" is the fixed path a connected OpenAI model
+    answers on - same for every workspace. No API key of any kind is sent from this agent: Mind
+    holds the real one and adds it server-side, so `api_key` is a required-but-unused
+    placeholder, never a credential. max_retries=0: with no model in Mind, the question falls
+    through to OPENAI_API_KEY at once, not after the client's own retries."""
+    return AsyncOpenAI(
+        base_url=f"{mind_url}/providers/openai", api_key="unused-gateway-injects-the-real-key", max_retries=0
     )
-    model = OpenAIChatCompletionsModel(model=MODEL_NAME, openai_client=gateway_client)
-elif os.environ.get("OPENAI_API_KEY"):
-    MODE = "model"
-    model = MODEL_NAME
-else:
-    MODE = "stub"
-    model = StubModel()
+
+
+def _own_key_model() -> Model | str:
+    """The model for mode "model": a model name, which the SDK runs with OPENAI_API_KEY."""
+    return MODEL_NAME
+
+
+# The plain-text answers Mind itself gives when it has no OpenAI model: no route for it
+# ("route not found", 404) or a route left without a model ("no backends available"). OpenAI's
+# own errors - an unknown MODEL_NAME, a wrong key - always come back as JSON.
+_MIND_HAS_NO_MODEL_ANSWERS = {"route not found", "no backends available"}
+
+
+def _mind_has_no_model(exc: Exception) -> bool:
+    """True when a call to Mind never reached a model: Mind is not there (the address does not
+    resolve, refuses the connection or never answers it) or has no OpenAI model connected. A
+    timeout after Mind took the connection is not one of these: the model is there, and slow."""
+    chain = []
+    while exc is not None and len(chain) < 10:
+        chain.append(exc)
+        exc = exc.__cause__
+    names = {cls.__name__ for error in chain for cls in type(error).__mro__}
+    if "ConnectTimeout" in names:
+        return True
+    if "APITimeoutError" in names:
+        return False
+    if "APIConnectionError" in names:
+        return True
+    body = getattr(chain[0], "body", None)
+    return isinstance(body, str) and body.strip().lower() in _MIND_HAS_NO_MODEL_ANSWERS
+
 
 agent = Agent(
     name="assistant",
     instructions="Answer briefly. Use the word_count tool when asked about the length of a text.",
     tools=[word_count],
-    model=model,
+    # No model here: ask() picks it for each question - Mind, OPENAI_API_KEY, or StubModel.
 )
 
 app = FastAPI(title=AGENT_NAME)
@@ -131,10 +174,26 @@ def index() -> dict[str, str]:
     return {"status": "ok", "agent": AGENT_NAME}
 
 
+async def _run(model: Model | str, question: str) -> str:
+    result = await Runner.run(agent, question, run_config=RunConfig(model=model))
+    return str(result.final_output)
+
+
 @app.post("/ask")
 async def ask(body: Ask) -> dict[str, str]:
-    result = await Runner.run(agent, body.question)
-    return {"question": body.question, "answer": str(result.final_output), "mode": MODE}
+    """Mind first, then OPENAI_API_KEY, then StubModel."""
+    mind_url = _mind_url()
+    if mind_url:
+        try:
+            model = OpenAIChatCompletionsModel(model=MODEL_NAME, openai_client=_mind_client(mind_url))
+            return {"question": body.question, "answer": await _run(model, body.question), "mode": "gateway"}
+        except Exception as exc:
+            if not _mind_has_no_model(exc):
+                raise
+            logger.info("Mind has no OpenAI model; trying OPENAI_API_KEY")
+    if os.environ.get("OPENAI_API_KEY"):
+        return {"question": body.question, "answer": await _run(_own_key_model(), body.question), "mode": "model"}
+    return {"question": body.question, "answer": await _run(StubModel(), body.question), "mode": "stub"}
 
 
 if __name__ == "__main__":

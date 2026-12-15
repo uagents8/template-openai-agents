@@ -49,10 +49,12 @@ TERMINAL_FAILURE_PHASES = {
 }
 
 # Must match main.py's NO_KEY_MESSAGE.format(tool_output="5 words, 25 characters") exactly -
-# the same question the smoke test uses, so the two checks stay provably in sync.
+# the same question the smoke test uses; tests/test_smoke.py checks the two stay in sync. The
+# e2e account has no OpenAI model in Mind, so the deployed agent answers with the stub.
 EXPECTED_ANSWER = (
-    "[stub: no OPENAI_API_KEY set] Your question has 5 words, 25 characters. Add OPENAI_API_KEY "
-    "under Environment Variables (Sensitive on), then redeploy, for a real model instead of this stub."
+    "[stub: no model connected] Your question has 5 words, 25 characters. For a real model instead "
+    "of this stub, connect OpenAI in Mind (AI Models, no redeploy needed) or add OPENAI_API_KEY under "
+    "Environment Variables (Sensitive on), then redeploy."
 )
 
 
