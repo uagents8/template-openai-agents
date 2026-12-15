@@ -94,7 +94,7 @@ On every question `ask()` tries, in this order:
 2. **The key on this agent.** If Mind has no OpenAI model (or your plan has no Mind):
    1. Set `OPENAI_API_KEY` under **Environment Variables**, **Sensitive** on.
    2. Redeploy. A changed variable is only picked up on the next deploy.
-   3. Optionally override the model with `MODEL_NAME` (default `gpt-4o-mini`).
+   3. Optionally override the model with `MODEL_NAME` (default `gpt-6-luna`).
 
    `ask()` then calls the real model through the Agents SDK and answers with `mode: "model"`.
 3. **Neither:** the stub answers, with `mode: "stub"`.
