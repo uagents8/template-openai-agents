@@ -20,7 +20,9 @@ Three modes, tried in this order on every question (see ask()):
   "model"   - Mind has no OpenAI model (or this workspace has no Mind), and OPENAI_API_KEY is set
               on this agent directly.
   "stub"    - neither; see StubModel below.
-A model connected in Mind later is used from the next question on, without a redeploy.
+A model connected in Mind later is used from the next question on, without a redeploy. A
+configured model whose call fails (a wrong or expired key, an unknown MODEL_NAME, a rate limit)
+is answered with mode "error" - see MODEL_ERROR_MESSAGE - instead of a bare 500.
 
 Make it yours: change the agent's instructions and tools. Delete StubModel when you no longer
 want the offline mode.
@@ -55,6 +57,11 @@ NO_KEY_MESSAGE = (
     "[stub: no model connected] Your question has {tool_output}. For a real model instead of this "
     "stub, connect OpenAI in Mind (AI Models, no redeploy needed) or add OPENAI_API_KEY under "
     "Environment Variables (Sensitive on), then redeploy."
+)
+
+MODEL_ERROR_MESSAGE = (
+    "The model call failed ({error}). Check the API key (or your Mind connection) and MODEL_NAME under "
+    "Environment Variables - a changed variable needs a redeploy - or try again in a moment."
 )
 
 logger = logging.getLogger(AGENT_NAME)
@@ -182,6 +189,13 @@ async def _run(model: Model | str, question: str) -> str:
     return str(result.final_output)
 
 
+def _error(question: str, exc: Exception) -> dict[str, str]:
+    # Raised, a failed model call turned every question into a bare 500. The exception goes to
+    # the agent's logs, never into the answer (its text can name the request or part of the key).
+    logger.error("agent run failed", exc_info=exc)
+    return {"question": question, "answer": MODEL_ERROR_MESSAGE.format(error=type(exc).__name__), "mode": "error"}
+
+
 @app.post("/ask")
 async def ask(body: Ask) -> dict[str, str]:
     """Mind first, then OPENAI_API_KEY, then StubModel."""
@@ -192,10 +206,13 @@ async def ask(body: Ask) -> dict[str, str]:
             return {"question": body.question, "answer": await _run(model, body.question), "mode": "gateway"}
         except Exception as exc:
             if not _mind_has_no_model(exc):
-                raise
+                return _error(body.question, exc)
             logger.info("Mind has no OpenAI model; trying OPENAI_API_KEY")
     if os.environ.get("OPENAI_API_KEY"):
-        return {"question": body.question, "answer": await _run(_own_key_model(), body.question), "mode": "model"}
+        try:
+            return {"question": body.question, "answer": await _run(_own_key_model(), body.question), "mode": "model"}
+        except Exception as exc:
+            return _error(body.question, exc)
     return {"question": body.question, "answer": await _run(StubModel(), body.question), "mode": "stub"}
 
 
