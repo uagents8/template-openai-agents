@@ -140,8 +140,45 @@ def test_openais_own_error_through_mind_is_not_hidden_by_a_fallback(monkeypatch)
 
     response = _ask(monkeypatch)
 
-    assert response.status_code == 500
+    assert response.status_code == 200
+    assert response.json()["mode"] == "error"
+    assert response.json()["answer"] == main.MODEL_ERROR_MESSAGE.format(error="NotFoundError")
     assert network.calls == ["mind"]
+
+
+def _openai_error(message, code=None):
+    return {"error": {"message": message, "type": "invalid_request_error", "code": code}}
+
+
+WRONG_KEY = _openai_error("Incorrect API key provided: sk-wron****-key.", "invalid_api_key")
+MODEL_SHUT_DOWN = _openai_error("The model `gpt-4o-mini` does not exist.", "model_not_found")
+RATE_LIMITED = _openai_error("Rate limit reached for requests", "rate_limit_exceeded")
+
+
+@pytest.mark.parametrize(
+    ("status", "error_body", "error_name"),
+    [
+        (401, WRONG_KEY, "AuthenticationError"),
+        (404, MODEL_SHUT_DOWN, "NotFoundError"),
+        (429, RATE_LIMITED, "RateLimitError"),
+    ],
+)
+def test_a_failed_call_with_the_own_key_is_answered_with_mode_error(monkeypatch, status, error_body, error_name):
+    # Before, a wrong key, a shut-down MODEL_NAME or a rate limit turned every question into a
+    # bare 500, unlike the LangGraph and CrewAI templates.
+    network = _Network(_not_there, _answers(status, body=error_body))
+    network.install(monkeypatch)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-wrong-key")
+
+    response = _ask(monkeypatch, mind_url=None)
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["mode"] == "error"
+    assert body["answer"] == main.MODEL_ERROR_MESSAGE.format(error=error_name)
+    # The provider's own text (which can carry part of the key) never reaches the caller.
+    assert "sk-" not in body["answer"]
+    assert network.calls == ["direct"]
 
 
 def test_with_no_mind_address_the_own_key_is_used_directly(monkeypatch):

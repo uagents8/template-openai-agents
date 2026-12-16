@@ -99,8 +99,10 @@ On every question `ask()` tries, in this order:
    `ask()` then calls the real model through the Agents SDK and answers with `mode: "model"`.
 3. **Neither:** the stub answers, with `mode: "stub"`.
 
-A model in Mind wins when both are there. Mind having no OpenAI model is not an error: that is
-step 2. Neither real mode is exercised by the smoke tests (they cover the offline, no-key,
+A model in Mind wins when both are there. If the model call fails - a wrong or expired key, an
+unknown `MODEL_NAME`, a rate limit - `POST /ask` still answers, with `mode: "error"` and a short
+answer naming the kind of error; the full error is in the agent's logs. Mind having no OpenAI
+model is not such a failure: that is step 2. Neither real mode is exercised by the smoke tests (they cover the offline, no-key,
 no-Mind path only) - `tests/test_mind_fallback.py` checks the order above with the real OpenAI
 client and a fake network, and `tests/test_gateway_mode.py` the Mind wiring itself.
 
